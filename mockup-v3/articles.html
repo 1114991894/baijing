@@ -182,8 +182,19 @@
   query(true)
     .catch(function () { return query(false).then(function (r) { return r.map(function (a) { return Object.assign({}, a, { category: '精彩观点' }); }); }); })
     .then(function (data) {
-      if (!Array.isArray(data) || !data.length) return;
-      rows = data;
+      // 合并构建时种子文章（未入库的已定稿文章），按 id 去重、数据库优先
+      var db = Array.isArray(data) ? data : [];
+      var seeds = window.__SEED_ARTICLES__ || [];
+      var ids = {};
+      db.forEach(function (a) { ids[String(a.id)] = 1; });
+      var merged = db.concat(seeds.filter(function (a) { return !ids[String(a.id)]; }));
+      if (!merged.length) return;
+      // 与后台排序一致：sort_order 越大越靠前
+      merged.sort(function (a, b) {
+        return (b.sort_order || 0) - (a.sort_order || 0)
+          || new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      });
+      rows = merged;
       render();
     })
     .catch(function () { /* 静态卡片即降级内容 */ });

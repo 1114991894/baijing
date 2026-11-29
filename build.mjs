@@ -39,7 +39,7 @@ const V2_REV = '2026-10-19';
 const V3_REV = '2026-11-27';
 // 静态资源版本号：styles.css / booking.js 内容有变化时 +1（或改日期），
 // 构建时自动给所有页面的引用加 ?v=，强制访客浏览器丢弃旧缓存
-const ASSET_VER = '20261127-23';
+const ASSET_VER = '20261129-24';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://mxtxwjprmfstbheiempi.supabase.co';
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || 'sb_publishable_2VAasjGlB4ioG-hhCMSnAA_4AdPGD-R';
@@ -63,6 +63,22 @@ function jsonLd(obj) {
   return JSON.stringify(obj).replace(/</g, '\\u003c');
 }
 
+/** 构建时种子文章：articles/seed-articles.json。
+ *  用于「已定稿但还没来得及在 Supabase 执行 INSERT SQL」的文章——push 后即上线，
+ *  与数据库文章按 id 去重、数据库优先（后台一旦写入，种子自动让位）。
+ *  这是发布兜底，不是常规写入通道；常规发文仍走后台 → Supabase → 构建。 */
+function loadSeedArticles() {
+  const p = join(ROOT, 'articles', 'seed-articles.json');
+  if (!existsSync(p)) return [];
+  try {
+    const data = JSON.parse(readFileSync(p, 'utf8'));
+    return Array.isArray(data.articles) ? data.articles : [];
+  } catch (err) {
+    console.warn('⚠️  种子文章读取失败，忽略：', err.message || err);
+    return [];
+  }
+}
+
 async function fetchArticles() {
   const { data, error } = await supabase
     .from('articles')
@@ -72,7 +88,13 @@ async function fetchArticles() {
     .order('sort_order', { ascending: false })
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return data || [];
+  const db = data || [];
+  const seeds = loadSeedArticles();
+  if (!seeds.length) return db;
+  const ids = new Set(db.map(a => String(a.id)));
+  const extra = seeds.filter(a => !ids.has(String(a.id)) && a.featured !== false);
+  if (extra.length) console.log(`✅ 合并 ${extra.length} 篇构建时种子文章（数据库优先）`);
+  return [...db, ...extra];
 }
 
 /* ------------------------------------------------------------------
@@ -118,7 +140,15 @@ function copyV3Site(articles = []) {
       // 构建时注入 id→短链映射，前端列表直接查表（与生成页 slug 完全一致，含冲突顺延）
       const map = {};
       articles.forEach(a => { map[a.id] = articleSlug(a); });
-      html = html.replace('<!--SLUG_MAP-->', '<script>window.__ARTICLE_SLUGS__=' + JSON.stringify(map) + ';</script>');
+      // 种子文章（未入库的已定稿文章）单独注入，前端与 Supabase 结果合并、按 id 去重
+      const seedRows = loadSeedArticles().filter(a => a.featured !== false);
+      html = html.replace('<!--SLUG_MAP-->',
+        '<script>window.__ARTICLE_SLUGS__=' + JSON.stringify(map) + ';'
+        + 'window.__SEED_ARTICLES__=' + JSON.stringify(seedRows.map(a => ({
+          id: a.id, title: a.title, excerpt: a.excerpt, cover_url: a.cover_url,
+          created_at: a.created_at, updated_at: a.updated_at, sort_order: a.sort_order,
+          featured: a.featured, category: a.category
+        }))) + ';</script>');
     }
     if (f === 'article.html') {
       // v3 精修文章页对应的是首篇（"你公司不是缺 AI"），按 sort_order 注入上下篇导航
@@ -536,7 +566,10 @@ async function main() {
   } catch (err) {
     // 首页/服务页不依赖文章数据。Supabase 抖动不应该让整站发布失败，
     // 只降级为「本轮不生成历史文章页」，站点其余部分照常上线。
-    console.warn('⚠️  文章数据获取失败，本轮跳过历史文章页生成：', err.message || err);
+    // 种子文章仍要加载，避免已定稿文章因 Supabase 抖动而漏发。
+    console.warn('⚠️  文章数据获取失败，本轮仅生成种子文章页：', err.message || err);
+    articles = loadSeedArticles().filter(a => a.featured !== false);
+    if (articles.length) console.log(`✅ 降级模式下加载 ${articles.length} 篇种子文章`);
   }
 
   if (!existsSync(DIST)) mkdirSync(DIST, { recursive: true });
