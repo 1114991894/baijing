@@ -80,7 +80,7 @@ VALUES
     || '<blockquote>生产力变了，生产关系必须跟着调。<strong>这才是传统企业 AI 转型最核心的命题。</strong></blockquote>'
     || '<div class="art-note"><b>一点提醒：</b>中小制造、商贸、服务型企业，优先从高频重复业务切入，不要一上来就砸钱私有化部署、自研大模型。低成本验证价值，永远优先。</div>',
     '百鲸咨询',
-    '/assets/op2-ai.webp',
+    '/assets/ai-org-cover.webp',
     TRUE,
     40,
     '精彩观点',
